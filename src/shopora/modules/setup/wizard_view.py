@@ -19,6 +19,49 @@ from src.shopora.db.session import SessionLocal
 from src.shopora.modules.setup.service import complete_initial_setup
 
 
+class BranchCountControl(QWidget):
+    """Clean spinbox + explicit up/down buttons without subcontrol overlap."""
+
+    def __init__(self, minimum: int = 1, maximum: int = 500, value: int = 1) -> None:
+        super().__init__()
+        self.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+
+        self.spin = QSpinBox()
+        self.spin.setRange(minimum, maximum)
+        self.spin.setValue(value)
+        self.spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        self.spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.spin.setMinimumHeight(34)
+        self.spin.setMinimumWidth(90)
+
+        self.dec_btn = QPushButton("▼")
+        self.dec_btn.setObjectName("SpinStepBtn")
+        self.dec_btn.setFixedSize(34, 34)
+        self.dec_btn.setToolTip("کاهش تعداد شعب")
+        self.dec_btn.clicked.connect(self.spin.stepDown)
+
+        self.inc_btn = QPushButton("▲")
+        self.inc_btn.setObjectName("SpinStepBtn")
+        self.inc_btn.setFixedSize(34, 34)
+        self.inc_btn.setToolTip("افزایش تعداد شعب")
+        self.inc_btn.clicked.connect(self.spin.stepUp)
+
+        # در چیدمان LeftToRight: سمت چپ دکمه‌ها (▼ و ▲) و سمت راست کادر عدد قرار می‌گیرد
+        layout.addWidget(self.dec_btn)
+        layout.addWidget(self.inc_btn)
+        layout.addWidget(self.spin, stretch=1)
+
+    def value(self) -> int:
+        return self.spin.value()
+
+    def setValue(self, val: int) -> None:
+        self.spin.setValue(val)
+
+
 class SetupWizardWindow(QWidget):
     """Two-step RTL initial setup wizard for Shopora."""
 
@@ -95,7 +138,7 @@ class SetupWizardWindow(QWidget):
             QPushButton {
                 background-color: #e2e8f0;
                 color: #0f172a;
-                border: none;
+                border: 1px solid #cbd5e1;
                 border-radius: 6px;
                 padding: 8px 18px;
                 font-weight: bold;
@@ -103,9 +146,27 @@ class SetupWizardWindow(QWidget):
             QPushButton:hover {
                 background-color: #cbd5e1;
             }
+            QPushButton#SpinStepBtn {
+                background-color: #e2e8f0;
+                color: #0f172a;
+                border: 1px solid #94a3b8;
+                border-radius: 6px;
+                padding: 0px;
+                font-size: 12px;
+                font-weight: bold;
+            }
+            QPushButton#SpinStepBtn:hover {
+                background-color: #bfdbfe;
+                border-color: #2563eb;
+                color: #1e3a8a;
+            }
+            QPushButton#SpinStepBtn:pressed {
+                background-color: #93c5fd;
+            }
             QPushButton#PrimaryButton {
                 background-color: #2563eb;
                 color: #ffffff;
+                border: none;
             }
             QPushButton#PrimaryButton:hover {
                 background-color: #1d4ed8;
@@ -158,9 +219,7 @@ class SetupWizardWindow(QWidget):
         self.store_address_input.setMaximumHeight(68)
         self.store_address_input.setPlaceholderText("نشانی کامل فروشگاه")
 
-        self.branch_count_input = QSpinBox()
-        self.branch_count_input.setRange(1, 500)
-        self.branch_count_input.setValue(1)
+        self.branch_count_input = BranchCountControl(minimum=1, maximum=500, value=1)
 
         self.website_email_input = QLineEdit()
         self.website_email_input.setPlaceholderText("اختیاری — وب‌سایت یا ایمیل فروشگاه")
