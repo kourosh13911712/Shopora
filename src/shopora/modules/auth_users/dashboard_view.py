@@ -1,0 +1,554 @@
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QTabWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from src.shopora.db.models import HiringRequest, User
+from src.shopora.db.session import SessionLocal
+from src.shopora.modules.auth_users.service import (
+    create_user_direct,
+    resolve_password_reset,
+    review_hiring_request,
+    submit_hiring_request,
+)
+
+
+ROLE_LABELS = {
+    "main_admin": "مدیر اصلی",
+    "department_manager": "مدیر بخش",
+    "staff": "کارمند",
+}
+
+STATUS_LABELS = {
+    "PENDING": "در انتظار بررسی",
+    "APPROVED": "تأیید شده",
+    "REJECTED": "رد شده",
+    "CANCELLED": "لغو شده",
+}
+
+
+class MainDashboardWindow(QWidget):
+    """RTL main dashboard with role-aware user management, hiring, and password reset."""
+
+    def __init__(self, store_name: str, current_user: User) -> None:
+        super().__init__()
+        self.store_name = store_name
+        self.current_user = current_user
+
+        self.setWindowTitle(f"Shopora — {store_name}")
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.setMinimumSize(860, 580)
+        self.setFont(QFont("Tahoma", 10))
+        self._apply_styles()
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 20, 20, 20)
+        root.setSpacing(12)
+
+        header = QLabel(
+            f"فروشگاه: {store_name}   |   کاربر: {current_user.full_name} ({current_user.username})   |   "
+            f"نقش: {ROLE_LABELS.get(current_user.role, current_user.role)}"
+        )
+        header.setObjectName("HeaderBar")
+        root.addWidget(header)
+
+        if current_user.must_change_password:
+            warn = QLabel(
+                "توجه: شما با رمز عبور موقت وارد شده‌اید. لطفاً پس از ورود رمز خود را تغییر دهید."
+            )
+            warn.setObjectName("WarningBanner")
+            root.addWidget(warn)
+
+        self.tabs = QTabWidget()
+        root.addWidget(self.tabs, stretch=1)
+
+        if current_user.role == "main_admin":
+            self.tabs.addTab(self._build_users_tab(), "مدیریت کاربران")
+            self.tabs.addTab(self._build_hiring_review_tab(), "بررسی درخواست‌های استخدام")
+            self.tabs.addTab(self._build_password_reset_tab(), "بازیابی رمز عبور")
+            self.tabs.addTab(self._build_hiring_submit_tab(), "ثبت درخواست استخدام")
+        elif current_user.role == "department_manager":
+            self.tabs.addTab(self._build_hiring_submit_tab(), "ثبت درخواست استخدام")
+            self.tabs.addTab(self._build_my_hiring_tab(), "وضعیت درخواست‌های من")
+        else:
+            info = QWidget()
+            lay = QVBoxLayout(info)
+            lay.addWidget(
+                QLabel(
+                    "حساب کاربری شما با نقش «کارمند» فعال است.\n"
+                    "ماژول‌های فروش، انبارداری و حسابداری در گام‌های بعدی به این داشبورد اضافه می‌شوند."
+                )
+            )
+            self.tabs.addTab(info, "نمای کلی حساب")
+
+    def _apply_styles(self) -> None:
+        self.setStyleSheet(
+            """
+            QWidget {
+                background-color: #f7f9fc;
+                color: #1e293b;
+            }
+            QLabel#HeaderBar {
+                background-color: #e2e8f0;
+                color: #0f172a;
+                padding: 10px 14px;
+                border-radius: 8px;
+                font-weight: bold;
+            }
+            QLabel#WarningBanner {
+                background-color: #fef3c7;
+                color: #92400e;
+                border: 1px solid #f59e0b;
+                padding: 8px 12px;
+                border-radius: 6px;
+            }
+            QGroupBox {
+                background-color: #ffffff;
+                border: 1px solid #cbd5e1;
+                border-radius: 8px;
+                margin-top: 8px;
+                padding-top: 12px;
+                font-weight: bold;
+            }
+            QLineEdit, QTextEdit, QComboBox {
+                background-color: #ffffff;
+                border: 1px solid #cbd5e1;
+                border-radius: 6px;
+                padding: 6px 8px;
+                font-weight: normal;
+            }
+            QLineEdit:focus, QTextEdit:focus, QComboBox:focus {
+                border: 1px solid #2563eb;
+            }
+            QPushButton {
+                background-color: #e2e8f0;
+                color: #0f172a;
+                border: 1px solid #cbd5e1;
+                border-radius: 6px;
+                padding: 7px 14px;
+                font-weight: bold;
+            }
+            QPushButton:hover {
+                background-color: #cbd5e1;
+            }
+            QPushButton#PrimaryButton {
+                background-color: #2563eb;
+                color: #ffffff;
+                border: none;
+            }
+            QPushButton#PrimaryButton:hover {
+                background-color: #1d4ed8;
+            }
+            QPushButton#DangerButton {
+                background-color: #dc2626;
+                color: #ffffff;
+                border: none;
+            }
+            QPushButton#DangerButton:hover {
+                background-color: #b91c1c;
+            }
+            QTableWidget {
+                background-color: #ffffff;
+                border: 1px solid #cbd5e1;
+                border-radius: 6px;
+                gridline-color: #e2e8f0;
+            }
+            """
+        )
+
+    def _build_users_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setSpacing(12)
+
+        box = QGroupBox("ایجاد کاربر یا مدیر بخش جدید")
+        form = QFormLayout(box)
+
+        self.new_u_username = QLineEdit()
+        self.new_u_fullname = QLineEdit()
+        self.new_u_phone = QLineEdit()
+        self.new_u_role = QComboBox()
+        self.new_u_role.addItem("مدیر بخش", "department_manager")
+        self.new_u_role.addItem("کارمند", "staff")
+        self.new_u_role.addItem("مدیر اصلی", "main_admin")
+        self.new_u_dept = QLineEdit()
+        self.new_u_job = QLineEdit()
+        self.new_u_pass = QLineEdit()
+        self.new_u_pass.setEchoMode(QLineEdit.EchoMode.Password)
+
+        form.addRow("نام کاربری:", self.new_u_username)
+        form.addRow("نام و نام خانوادگی:", self.new_u_fullname)
+        form.addRow("شماره تماس:", self.new_u_phone)
+        form.addRow("نقش:", self.new_u_role)
+        form.addRow("بخش:", self.new_u_dept)
+        form.addRow("عنوان شغلی:", self.new_u_job)
+        form.addRow("رمز عبور اولیه:", self.new_u_pass)
+
+        create_btn = QPushButton("ثبت کاربر")
+        create_btn.setObjectName("PrimaryButton")
+        create_btn.clicked.connect(self._create_user)
+        form.addRow("", create_btn)
+        layout.addWidget(box)
+
+        refresh_btn = QPushButton("به‌روزرسانی لیست کاربران")
+        refresh_btn.clicked.connect(self._load_users_table)
+        layout.addWidget(refresh_btn, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        self.users_table = QTableWidget(0, 6)
+        self.users_table.setHorizontalHeaderLabels(
+            ["شناسه", "نام کاربری", "نام کامل", "نقش", "بخش", "وضعیت"]
+        )
+        layout.addWidget(self.users_table, stretch=1)
+        self._load_users_table()
+        return tab
+
+    def _create_user(self) -> None:
+        db = SessionLocal()
+        try:
+            actor = db.query(User).filter(User.id == self.current_user.id).first()
+            user = create_user_direct(
+                db,
+                actor=actor,
+                username=self.new_u_username.text(),
+                full_name=self.new_u_fullname.text(),
+                phone=self.new_u_phone.text(),
+                role=self.new_u_role.currentData(),
+                department=self.new_u_dept.text(),
+                job_title=self.new_u_job.text(),
+                password=self.new_u_pass.text(),
+            )
+        except Exception as exc:
+            db.rollback()
+            QMessageBox.warning(self, "خطا در ایجاد کاربر", str(exc))
+            return
+        finally:
+            db.close()
+
+        QMessageBox.information(self, "ثبت موفق", f"کاربر «{user.username}» ایجاد شد.")
+        self.new_u_username.clear()
+        self.new_u_fullname.clear()
+        self.new_u_phone.clear()
+        self.new_u_dept.clear()
+        self.new_u_job.clear()
+        self.new_u_pass.clear()
+        self._load_users_table()
+
+    def _load_users_table(self) -> None:
+        db = SessionLocal()
+        try:
+            users = db.query(User).order_by(User.id.asc()).all()
+            self.users_table.setRowCount(len(users))
+            for row_idx, u in enumerate(users):
+                vals = [
+                    str(u.id),
+                    u.username,
+                    u.full_name,
+                    ROLE_LABELS.get(u.role, u.role),
+                    u.department or "—",
+                    "فعال" if u.is_active else "غیرفعال",
+                ]
+                for col_idx, val in enumerate(vals):
+                    self.users_table.setItem(row_idx, col_idx, QTableWidgetItem(val))
+        finally:
+            db.close()
+
+    def _build_hiring_submit_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        box = QGroupBox("فرم ثبت درخواست استخدام")
+        form = QFormLayout(box)
+
+        self.h_name = QLineEdit()
+        self.h_phone = QLineEdit()
+        self.h_address = QTextEdit()
+        self.h_address.setMaximumHeight(60)
+        self.h_history = QTextEdit()
+        self.h_history.setMaximumHeight(60)
+        self.h_details = QTextEdit()
+        self.h_details.setMaximumHeight(60)
+        self.h_dept = QLineEdit(self.current_user.department or "")
+        self.h_job = QLineEdit()
+
+        form.addRow("نام و نام خانوادگی متقاضی:", self.h_name)
+        form.addRow("شماره تماس:", self.h_phone)
+        form.addRow("نشانی منزل:", self.h_address)
+        form.addRow("سوابق کاری (اختیاری):", self.h_history)
+        form.addRow("توضیحات استخدام (اختیاری):", self.h_details)
+        form.addRow("بخش:", self.h_dept)
+        form.addRow("عنوان شغلی:", self.h_job)
+
+        btn = QPushButton("ارسال درخواست استخدام")
+        btn.setObjectName("PrimaryButton")
+        btn.clicked.connect(self._submit_hiring)
+        form.addRow("", btn)
+        layout.addWidget(box)
+        layout.addStretch()
+        return tab
+
+    def _submit_hiring(self) -> None:
+        db = SessionLocal()
+        try:
+            requester = db.query(User).filter(User.id == self.current_user.id).first()
+            req = submit_hiring_request(
+                db,
+                requester=requester,
+                applicant_name=self.h_name.text(),
+                phone=self.h_phone.text(),
+                home_address=self.h_address.toPlainText(),
+                work_history=self.h_history.toPlainText(),
+                hiring_details=self.h_details.toPlainText(),
+                department=self.h_dept.text(),
+                job_title=self.h_job.text(),
+            )
+        except Exception as exc:
+            db.rollback()
+            QMessageBox.warning(self, "خطا در ارسال درخواست", str(exc))
+            return
+        finally:
+            db.close()
+
+        QMessageBox.information(
+            self,
+            "ارسال موفق",
+            f"درخواست استخدام شماره #{req.id} برای «{req.applicant_name}» ثبت شد.",
+        )
+        self.h_name.clear()
+        self.h_phone.clear()
+        self.h_address.clear()
+        self.h_history.clear()
+        self.h_details.clear()
+        self.h_job.clear()
+        if hasattr(self, "hiring_review_table"):
+            self._load_hiring_review_table()
+        if hasattr(self, "my_hiring_table"):
+            self._load_my_hiring_table()
+
+    def _build_hiring_review_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setSpacing(10)
+
+        btn_bar = QHBoxLayout()
+        approve_btn = QPushButton("تأیید و ساخت حساب کاربری")
+        approve_btn.setObjectName("PrimaryButton")
+        approve_btn.clicked.connect(self._approve_selected_hiring)
+
+        reject_btn = QPushButton("رد درخواست (با دلیل اجباری)")
+        reject_btn.setObjectName("DangerButton")
+        reject_btn.clicked.connect(self._reject_selected_hiring)
+
+        refresh_btn = QPushButton("به‌روزرسانی")
+        refresh_btn.clicked.connect(self._load_hiring_review_table)
+
+        btn_bar.addWidget(approve_btn)
+        btn_bar.addWidget(reject_btn)
+        btn_bar.addStretch()
+        btn_bar.addWidget(refresh_btn)
+        layout.addLayout(btn_bar)
+
+        self.hiring_review_table = QTableWidget(0, 7)
+        self.hiring_review_table.setHorizontalHeaderLabels(
+            ["شناسه", "متقاضی", "بخش", "عنوان شغلی", "تلفن", "وضعیت", "دلیل رد"]
+        )
+        self.hiring_review_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        layout.addWidget(self.hiring_review_table, stretch=1)
+        self._load_hiring_review_table()
+        return tab
+
+    def _selected_hiring_id(self, table: QTableWidget) -> int | None:
+        row = table.currentRow()
+        if row < 0:
+            QMessageBox.warning(self, "انتخاب ردیف", "لطفاً یک درخواست استخدام را از جدول انتخاب کنید.")
+            return None
+        item = table.item(row, 0)
+        return int(item.text()) if item else None
+
+    def _approve_selected_hiring(self) -> None:
+        req_id = self._selected_hiring_id(self.hiring_review_table)
+        if req_id is None:
+            return
+        db = SessionLocal()
+        try:
+            reviewer = db.query(User).filter(User.id == self.current_user.id).first()
+            req, created_user = review_hiring_request(
+                db,
+                reviewer=reviewer,
+                request_id=req_id,
+                approve=True,
+            )
+        except Exception as exc:
+            db.rollback()
+            QMessageBox.warning(self, "خطا در تأیید", str(exc))
+            return
+        finally:
+            db.close()
+
+        msg = f"درخواست #{req.id} تأیید شد."
+        if created_user:
+            msg += f"\nحساب کاربری جدید ساخته شد: {created_user.username} (نیازمند تغییر رمز در اولین ورود)"
+        QMessageBox.information(self, "تأیید درخواست", msg)
+        self._load_hiring_review_table()
+        self._load_users_table()
+
+    def _reject_selected_hiring(self) -> None:
+        req_id = self._selected_hiring_id(self.hiring_review_table)
+        if req_id is None:
+            return
+        reason, ok = QInputDialog.getText(
+            self,
+            "دلیل رد درخواست استخدام",
+            "لطفاً دلیل رد درخواست را وارد کنید (اجباری):",
+        )
+        if not ok:
+            return
+        db = SessionLocal()
+        try:
+            reviewer = db.query(User).filter(User.id == self.current_user.id).first()
+            review_hiring_request(
+                db,
+                reviewer=reviewer,
+                request_id=req_id,
+                approve=False,
+                rejection_reason=reason,
+            )
+        except Exception as exc:
+            db.rollback()
+            QMessageBox.warning(self, "خطا در رد درخواست", str(exc))
+            return
+        finally:
+            db.close()
+
+        QMessageBox.information(self, "رد درخواست", "درخواست استخدام با ثبت دلیل رد شد.")
+        self._load_hiring_review_table()
+
+    def _load_hiring_review_table(self) -> None:
+        db = SessionLocal()
+        try:
+            reqs = db.query(HiringRequest).order_by(HiringRequest.id.desc()).all()
+            self.hiring_review_table.setRowCount(len(reqs))
+            for r_idx, r in enumerate(reqs):
+                vals = [
+                    str(r.id),
+                    r.applicant_name,
+                    r.department,
+                    r.job_title,
+                    r.phone,
+                    STATUS_LABELS.get(r.status, r.status),
+                    r.rejection_reason or "—",
+                ]
+                for c_idx, v in enumerate(vals):
+                    self.hiring_review_table.setItem(r_idx, c_idx, QTableWidgetItem(v))
+        finally:
+            db.close()
+
+    def _build_my_hiring_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        refresh_btn = QPushButton("به‌روزرسانی")
+        refresh_btn.clicked.connect(self._load_my_hiring_table)
+        layout.addWidget(refresh_btn, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        self.my_hiring_table = QTableWidget(0, 5)
+        self.my_hiring_table.setHorizontalHeaderLabels(
+            ["شناسه", "متقاضی", "عنوان شغلی", "وضعیت", "دلیل رد"]
+        )
+        layout.addWidget(self.my_hiring_table, stretch=1)
+        self._load_my_hiring_table()
+        return tab
+
+    def _load_my_hiring_table(self) -> None:
+        db = SessionLocal()
+        try:
+            reqs = (
+                db.query(HiringRequest)
+                .filter(HiringRequest.requester_id == self.current_user.id)
+                .order_by(HiringRequest.id.desc())
+                .all()
+            )
+            self.my_hiring_table.setRowCount(len(reqs))
+            for r_idx, r in enumerate(reqs):
+                vals = [
+                    str(r.id),
+                    r.applicant_name,
+                    r.job_title,
+                    STATUS_LABELS.get(r.status, r.status),
+                    r.rejection_reason or "—",
+                ]
+                for c_idx, v in enumerate(vals):
+                    self.my_hiring_table.setItem(r_idx, c_idx, QTableWidgetItem(v))
+        finally:
+            db.close()
+
+    def _build_password_reset_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        box = QGroupBox("بازیابی رمز عبور کاربر")
+        form = QFormLayout(box)
+
+        self.pr_username = QLineEdit()
+        self.pr_reason = QLineEdit()
+        self.pr_mode = QComboBox()
+        self.pr_mode.addItem("رمز موقت یک‌بارمصرف", "TEMP_ONE_TIME")
+        self.pr_mode.addItem("تعیین رمز عبور جدید", "SET_NEW_PASSWORD")
+        self.pr_new_pass = QLineEdit()
+        self.pr_new_pass.setEchoMode(QLineEdit.EchoMode.Password)
+        self.pr_new_pass.setPlaceholderText("فقط در حالت تعیین رمز جدید (حداقل ۶ کاراکتر)")
+
+        form.addRow("نام کاربری مقصد:", self.pr_username)
+        form.addRow("دلیل درخواست (اجباری):", self.pr_reason)
+        form.addRow("نوع اقدام:", self.pr_mode)
+        form.addRow("رمز عبور جدید:", self.pr_new_pass)
+
+        btn = QPushButton("انجام بازیابی رمز")
+        btn.setObjectName("PrimaryButton")
+        btn.clicked.connect(self._do_password_reset)
+        form.addRow("", btn)
+        layout.addWidget(box)
+        layout.addStretch()
+        return tab
+
+    def _do_password_reset(self) -> None:
+        db = SessionLocal()
+        try:
+            actor = db.query(User).filter(User.id == self.current_user.id).first()
+            _, temp_pass = resolve_password_reset(
+                db,
+                actor=actor,
+                target_username=self.pr_username.text(),
+                reason=self.pr_reason.text(),
+                mode=self.pr_mode.currentData(),
+                new_password=self.pr_new_pass.text(),
+            )
+        except Exception as exc:
+            db.rollback()
+            QMessageBox.warning(self, "خطا در بازیابی رمز", str(exc))
+            return
+        finally:
+            db.close()
+
+        if temp_pass:
+            QMessageBox.information(
+                self,
+                "رمز موقت صادر شد",
+                f"رمز موقت یک‌بارمصرف برای کاربر «{self.pr_username.text().strip()}»:\n\n{temp_pass}",
+            )
+        else:
+            QMessageBox.information(self, "انجام شد", "رمز عبور جدید با موفقیت ثبت شد.")
+        self.pr_username.clear()
+        self.pr_reason.clear()
+        self.pr_new_pass.clear()
