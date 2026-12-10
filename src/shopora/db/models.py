@@ -53,7 +53,7 @@ class User(Base):
     phone: Mapped[str | None] = mapped_column(String(50), nullable=True)
     role: Mapped[str] = mapped_column(String(50), nullable=False)  # main_admin | department_manager | staff
     department: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    job_title: Mapped[str | None] = mapped_column(String(100), nullable=False if False else True)
+    job_title: Mapped[str | None] = mapped_column(String(100), nullable=True)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
@@ -89,6 +89,74 @@ class HiringRequest(Base):
         nullable=False,
     )
 
+    requester: Mapped["User"] = relationship(foreign_keys=[requester_id])
+    reviewer: Mapped["User | None"] = relationship(foreign_keys=[reviewer_id])
+
+
+class DeletionRequest(Base):
+    __tablename__ = "deletion_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    target_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    target_username_snapshot: Mapped[str] = mapped_column(String(100), nullable=False)
+    target_fullname_snapshot: Mapped[str] = mapped_column(String(150), nullable=False)
+    requester_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    reviewer_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(30), default="PENDING", nullable=False
+    )  # PENDING | APPROVED | REJECTED
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    target_user: Mapped["User | None"] = relationship(foreign_keys=[target_user_id])
+    requester: Mapped["User"] = relationship(foreign_keys=[requester_id])
+    reviewer: Mapped["User | None"] = relationship(foreign_keys=[reviewer_id])
+
+
+class ResignationRequest(Base):
+    __tablename__ = "resignation_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    requester_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    reviewer_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(30), default="PENDING", nullable=False
+    )  # PENDING | APPROVED | REJECTED
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    requester: Mapped["User"] = relationship(foreign_keys=[requester_id])
+    reviewer: Mapped["User | None"] = relationship(foreign_keys=[reviewer_id])
+
+
+class ReactivationRequest(Base):
+    __tablename__ = "reactivation_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    target_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    target_username_snapshot: Mapped[str] = mapped_column(String(100), nullable=False)
+    target_fullname_snapshot: Mapped[str] = mapped_column(String(150), nullable=False)
+    requester_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    reviewer_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(30), default="PENDING", nullable=False
+    )  # PENDING | APPROVED | REJECTED
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    target_user: Mapped["User | None"] = relationship(foreign_keys=[target_user_id])
     requester: Mapped["User"] = relationship(foreign_keys=[requester_id])
     reviewer: Mapped["User | None"] = relationship(foreign_keys=[reviewer_id])
 

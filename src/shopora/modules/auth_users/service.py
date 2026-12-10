@@ -1,28 +1,40 @@
 from datetime import datetime, timezone
 import re
 import secrets
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.shopora.db.models import (
     ActivityLog,
+    DeletionRequest,
     HiringRequest,
     PasswordResetRequest,
+    ReactivationRequest,
+    ResignationRequest,
     User,
     hash_password,
     verify_password,
 )
 
 
-def _slugify_username(full_name: str, existing_usernames: set[str]) -> str:
-    base = re.sub(r"[^a-zA-Z0-9_]+", ".", full_name.strip().lower()).strip(".")
-    if not base:
-        base = "user"
-    candidate = base
+def _build_unique_username(
+    db: Session,
+    first_name: str,
+    last_name: str,
+    fallback_prefix: str = "staff",
+) -> str:
+    raw = f"{first_name.strip()}.{last_name.strip()}".lower()
+    latin_part = re.sub(r"[^a-z0-9_]+", ".", raw).strip(".")
+    base = latin_part if latin_part else fallback_prefix
+
+    existing = {u[0] for u in db.query(User.username).all()}
+    if base not in existing:
+        return base
+
     counter = 1
-    while candidate in existing_usernames:
+    while f"{base}_{counter}" in existing:
         counter += 1
-        candidate = f"{base}{counter}"
-    return candidate
+    return f"{base}_{counter}"
 
 
 def authenticate_user(db: Session, username: str, password: str) -> User:
@@ -105,11 +117,440 @@ def create_user_direct(
     return new_user
 
 
+def activate_user_direct(
+    db: Session,
+    *,
+    actor: User,
+    target_user_id: int,
+) -> User:
+    """Allow main_admin to directly reactivate an inactive user account."""
+    if actor.role != "main_admin":
+        raise PermissionError("فقط مدیر اصلی می‌تواند مستقیم حساب کاربر را فعال کند.")
+
+    target = db.query(User).filter(User.id == target_user_id).first()
+    if target is None:
+        raise ValueError("کاربر مورد نظر یافت نشد.")
+
+    if target.is_active:
+        raise ValueError(f"حساب کاربری «{target.username}» هم‌اکنون فعال است.")
+
+    target.is_active = True
+    db.flush()
+
+    db.add(
+        ActivityLog(
+            actor_id=actor.id,
+            action="USER_REACTIVATED_DIRECT",
+            entity_type="user",
+            entity_id=str(target.id),
+            details=f"Main admin reactivated user '{target.username}' (id={target.id}).",
+        )
+    )
+    db.commit()
+    db.refresh(target)
+    return target
+
+
+def submit_reactivation_request(
+    db: Session,
+    *,
+    requester: User,
+    target_username: str,
+    reason: str,
+) -> ReactivationRequest:
+    """Allow department_manager to submit a reactivation request for an inactive user."""
+    if requester.role != "department_manager":
+        raise PermissionError("فقط مدیر بخش مجاز به ثبت درخواست فعال‌سازی مجدد است.")
+
+    clean_reason = reason.strip() if reason else ""
+    if not clean_reason:
+        raise ValueError("ثبت دلیل درخواست فعال‌سازی مجدد الزامی است.")
+
+    target = db.query(User).filter(User.username == target_username.strip()).first()
+    if target is None:
+        raise ValueError("کاربر هدف یافت نشد.")
+
+    if target.is_active:
+        raise ValueError(f"حساب «{target.username}» در حال حاضر فعال است.")
+
+    req = ReactivationRequest(
+        target_user_id=target.id,
+        target_username_snapshot=target.username,
+        target_fullname_snapshot=target.full_name,
+        requester_id=requester.id,
+        reason=clean_reason,
+        status="PENDING",
+        rejection_reason=None,
+    )
+    db.add(req)
+    db.flush()
+
+    db.add(
+        ActivityLog(
+            actor_id=requester.id,
+            action="REACTIVATION_REQUEST_SUBMITTED",
+            entity_type="reactivation_request",
+            entity_id=str(req.id),
+            details=f"Reactivation request submitted for user '{target.username}': {clean_reason}",
+        )
+    )
+    db.commit()
+    db.refresh(req)
+    return req
+
+
+def review_reactivation_request(
+    db: Session,
+    *,
+    reviewer: User,
+    request_id: int,
+    approve: bool,
+    rejection_reason: str | None = None,
+) -> ReactivationRequest:
+    """Allow only main_admin to approve (activating user) or reject (with mandatory reason) reactivation."""
+    if reviewer.role != "main_admin":
+        raise PermissionError("فقط مدیر اصلی می‌تواند درخواست‌های فعال‌سازی را بررسی کند.")
+
+    req = db.query(ReactivationRequest).filter(ReactivationRequest.id == request_id).first()
+    if req is None:
+        raise ValueError("درخواست فعال‌سازی یافت نشد.")
+
+    if req.status != "PENDING":
+        raise ValueError("فقط درخواست‌های در انتظار بررسی قابل تصمیم‌گیری هستند.")
+
+    if approve:
+        target = db.query(User).filter(User.id == req.target_user_id).first()
+        if target is None:
+            raise ValueError("کاربر هدف دیگر در سیستم وجود ندارد.")
+        target.is_active = True
+        req.status = "APPROVED"
+        req.reviewer_id = reviewer.id
+        req.rejection_reason = None
+        req.reviewed_at = datetime.now(timezone.utc)
+
+        db.add(
+            ActivityLog(
+                actor_id=reviewer.id,
+                action="REACTIVATION_REQUEST_APPROVED",
+                entity_type="reactivation_request",
+                entity_id=str(req.id),
+                details=f"Approved reactivation request #{req.id}; user '{target.username}' is active.",
+            )
+        )
+    else:
+        clean_rejection = rejection_reason.strip() if rejection_reason else ""
+        if not clean_rejection:
+            raise ValueError("برای رد درخواست فعال‌سازی، ثبت دلیل رد اجباری است.")
+        req.status = "REJECTED"
+        req.reviewer_id = reviewer.id
+        req.rejection_reason = clean_rejection
+        req.reviewed_at = datetime.now(timezone.utc)
+
+        db.add(
+            ActivityLog(
+                actor_id=reviewer.id,
+                action="REACTIVATION_REQUEST_REJECTED",
+                entity_type="reactivation_request",
+                entity_id=str(req.id),
+                details=f"Rejected reactivation request #{req.id}: {clean_rejection}",
+            )
+        )
+
+    db.commit()
+    db.refresh(req)
+    return req
+
+
+def _perform_hard_delete_user(db: Session, *, actor: User, target: User) -> str:
+    if target.role == "main_admin" or target.id == actor.id:
+        raise ValueError("حساب مدیر اصلی قابل حذف نیست.")
+
+    deleted_username = target.username
+    target_id = target.id
+
+    try:
+        db.query(ResignationRequest).filter(
+            ResignationRequest.requester_id == target.id
+        ).delete(synchronize_session=False)
+        db.query(ResignationRequest).filter(
+            ResignationRequest.reviewer_id == target.id
+        ).update({ResignationRequest.reviewer_id: None}, synchronize_session=False)
+
+        db.query(ReactivationRequest).filter(
+            ReactivationRequest.target_user_id == target.id
+        ).delete(synchronize_session=False)
+        db.query(ReactivationRequest).filter(
+            ReactivationRequest.requester_id == target.id
+        ).delete(synchronize_session=False)
+        db.query(ReactivationRequest).filter(
+            ReactivationRequest.reviewer_id == target.id
+        ).update({ReactivationRequest.reviewer_id: None}, synchronize_session=False)
+
+        db.query(DeletionRequest).filter(
+            DeletionRequest.target_user_id == target.id
+        ).delete(synchronize_session=False)
+        db.query(DeletionRequest).filter(
+            DeletionRequest.reviewer_id == target.id
+        ).update({DeletionRequest.reviewer_id: None}, synchronize_session=False)
+
+        db.query(ActivityLog).filter(ActivityLog.actor_id == target.id).update(
+            {ActivityLog.actor_id: None}, synchronize_session=False
+        )
+
+        db.delete(target)
+        db.flush()
+
+        db.add(
+            ActivityLog(
+                actor_id=actor.id,
+                action="USER_DELETED",
+                entity_type="user",
+                entity_id=str(target_id),
+                details=f"Deleted user '{deleted_username}' (id={target_id}).",
+            )
+        )
+        return deleted_username
+    except SQLAlchemyError as exc:
+        raise ValueError(
+            f"امکان حذف کامل کاربر «{deleted_username}» به دلیل وابستگی دیتابیس وجود ندارد:\n{exc}"
+        ) from exc
+
+
+def delete_user_account(
+    db: Session,
+    *,
+    actor: User,
+    target_user_id: int,
+) -> str:
+    """Allow only main_admin to directly delete a non-main_admin user account."""
+    if actor.role != "main_admin":
+        raise PermissionError(
+            "فقط مدیر اصلی می‌تواند مستقیم کاربر را حذف کند. مدیر بخش باید درخواست حذف ثبت کند."
+        )
+
+    target = db.query(User).filter(User.id == target_user_id).first()
+    if target is None:
+        raise ValueError("کاربر مورد نظر یافت نشد.")
+
+    deleted_username = _perform_hard_delete_user(db, actor=actor, target=target)
+    db.commit()
+    return deleted_username
+
+
+def submit_deletion_request(
+    db: Session,
+    *,
+    requester: User,
+    target_username: str,
+    reason: str,
+) -> DeletionRequest:
+    """Allow department_manager to submit a deletion request for a user."""
+    if requester.role != "department_manager":
+        raise PermissionError("فقط مدیر بخش مجاز به ثبت درخواست حذف/اخراج است.")
+
+    clean_reason = reason.strip() if reason else ""
+    if not clean_reason:
+        raise ValueError("ثبت دلیل درخواست حذف/اخراج الزامی است.")
+
+    target = db.query(User).filter(User.username == target_username.strip()).first()
+    if target is None:
+        raise ValueError("کاربر هدف یافت نشد.")
+
+    if target.role == "main_admin":
+        raise ValueError("امکان ثبت درخواست حذف برای مدیر اصلی وجود ندارد.")
+
+    req = DeletionRequest(
+        target_user_id=target.id,
+        target_username_snapshot=target.username,
+        target_fullname_snapshot=target.full_name,
+        requester_id=requester.id,
+        reason=clean_reason,
+        status="PENDING",
+        rejection_reason=None,
+    )
+    db.add(req)
+    db.flush()
+
+    db.add(
+        ActivityLog(
+            actor_id=requester.id,
+            action="DELETION_REQUEST_SUBMITTED",
+            entity_type="deletion_request",
+            entity_id=str(req.id),
+            details=f"Deletion request submitted for user '{target.username}': {clean_reason}",
+        )
+    )
+    db.commit()
+    db.refresh(req)
+    return req
+
+
+def review_deletion_request(
+    db: Session,
+    *,
+    reviewer: User,
+    request_id: int,
+    approve: bool,
+    rejection_reason: str | None = None,
+) -> DeletionRequest:
+    """Allow only main_admin to approve (deleting user) or reject (with mandatory reason) a deletion request."""
+    if reviewer.role != "main_admin":
+        raise PermissionError("فقط مدیر اصلی می‌تواند درخواست‌های حذف را بررسی کند.")
+
+    req = db.query(DeletionRequest).filter(DeletionRequest.id == request_id).first()
+    if req is None:
+        raise ValueError("درخواست حذف یافت نشد.")
+
+    if req.status != "PENDING":
+        raise ValueError("فقط درخواست‌های در انتظار بررسی قابل تصمیم‌گیری هستند.")
+
+    if approve:
+        target = db.query(User).filter(User.id == req.target_user_id).first()
+        if target is None:
+            raise ValueError("کاربر هدف دیگر در سیستم وجود ندارد.")
+        _perform_hard_delete_user(db, actor=reviewer, target=target)
+        req.status = "APPROVED"
+        req.reviewer_id = reviewer.id
+        req.rejection_reason = None
+        req.reviewed_at = datetime.now(timezone.utc)
+
+        db.add(
+            ActivityLog(
+                actor_id=reviewer.id,
+                action="DELETION_REQUEST_APPROVED",
+                entity_type="deletion_request",
+                entity_id=str(req.id),
+                details=f"Approved deletion request #{req.id}; user '{req.target_username_snapshot}' deleted.",
+            )
+        )
+    else:
+        clean_rejection = rejection_reason.strip() if rejection_reason else ""
+        if not clean_rejection:
+            raise ValueError("برای رد درخواست حذف، ثبت دلیل رد اجباری است.")
+        req.status = "REJECTED"
+        req.reviewer_id = reviewer.id
+        req.rejection_reason = clean_rejection
+        req.reviewed_at = datetime.now(timezone.utc)
+
+        db.add(
+            ActivityLog(
+                actor_id=reviewer.id,
+                action="DELETION_REQUEST_REJECTED",
+                entity_type="deletion_request",
+                entity_id=str(req.id),
+                details=f"Rejected deletion request #{req.id}: {clean_rejection}",
+            )
+        )
+
+    db.commit()
+    db.refresh(req)
+    return req
+
+
+def submit_resignation_request(
+    db: Session,
+    *,
+    requester: User,
+    reason: str,
+) -> ResignationRequest:
+    """Allow staff to submit a resignation request to main_admin."""
+    if requester.role != "staff":
+        raise PermissionError("فقط کارمند مجاز به ارسال فرم استعفا است.")
+
+    clean_reason = reason.strip() if reason else ""
+    if not clean_reason:
+        raise ValueError("ثبت دلیل استعفا الزامی است.")
+
+    req = ResignationRequest(
+        requester_id=requester.id,
+        reason=clean_reason,
+        status="PENDING",
+        rejection_reason=None,
+    )
+    db.add(req)
+    db.flush()
+
+    db.add(
+        ActivityLog(
+            actor_id=requester.id,
+            action="RESIGNATION_REQUEST_SUBMITTED",
+            entity_type="resignation_request",
+            entity_id=str(req.id),
+            details=f"Staff '{requester.username}' submitted resignation request #{req.id}.",
+        )
+    )
+    db.commit()
+    db.refresh(req)
+    return req
+
+
+def review_resignation_request(
+    db: Session,
+    *,
+    reviewer: User,
+    request_id: int,
+    approve: bool,
+    rejection_reason: str | None = None,
+) -> ResignationRequest:
+    """Allow only main_admin to approve or reject (with mandatory reason) a staff resignation request."""
+    if reviewer.role != "main_admin":
+        raise PermissionError("فقط مدیر اصلی می‌تواند درخواست‌های استعفا را بررسی کند.")
+
+    req = db.query(ResignationRequest).filter(ResignationRequest.id == request_id).first()
+    if req is None:
+        raise ValueError("درخواست استعفا یافت نشد.")
+
+    if req.status != "PENDING":
+        raise ValueError("فقط درخواست‌های در انتظار بررسی قابل تصمیم‌گیری هستند.")
+
+    if approve:
+        staff_user = db.query(User).filter(User.id == req.requester_id).first()
+        if staff_user is not None:
+            staff_user.is_active = False
+        req.status = "APPROVED"
+        req.reviewer_id = reviewer.id
+        req.rejection_reason = None
+        req.reviewed_at = datetime.now(timezone.utc)
+
+        db.add(
+            ActivityLog(
+                actor_id=reviewer.id,
+                action="RESIGNATION_REQUEST_APPROVED",
+                entity_type="resignation_request",
+                entity_id=str(req.id),
+                details=f"Approved resignation request #{req.id} for user_id={req.requester_id}.",
+            )
+        )
+    else:
+        clean_rejection = rejection_reason.strip() if rejection_reason else ""
+        if not clean_rejection:
+            raise ValueError("برای رد درخواست استعفا، ثبت دلیل رد اجباری است.")
+        req.status = "REJECTED"
+        req.reviewer_id = reviewer.id
+        req.rejection_reason = clean_rejection
+        req.reviewed_at = datetime.now(timezone.utc)
+
+        db.add(
+            ActivityLog(
+                actor_id=reviewer.id,
+                action="RESIGNATION_REQUEST_REJECTED",
+                entity_type="resignation_request",
+                entity_id=str(req.id),
+                details=f"Rejected resignation request #{req.id}: {clean_rejection}",
+            )
+        )
+
+    db.commit()
+    db.refresh(req)
+    return req
+
+
 def submit_hiring_request(
     db: Session,
     *,
     requester: User,
-    applicant_name: str,
+    first_name: str,
+    last_name: str,
     phone: str,
     home_address: str,
     work_history: str | None,
@@ -117,18 +558,22 @@ def submit_hiring_request(
     department: str,
     job_title: str,
 ) -> HiringRequest:
-    """Submit a hiring request from a department manager (or main admin)."""
-    if requester.role not in {"department_manager", "main_admin"}:
-        raise PermissionError("شما مجوز ثبت درخواست استخدام ندارید.")
+    """Submit a hiring request from a department manager."""
+    if requester.role != "department_manager":
+        raise PermissionError("فقط مدیر بخش مجاز به ثبت درخواست استخدام است.")
 
-    if not applicant_name.strip() or not phone.strip() or not home_address.strip():
-        raise ValueError("نام متقاضی، شماره تماس و نشانی منزل الزامی هستند.")
+    clean_first = first_name.strip() if first_name else ""
+    clean_last = last_name.strip() if last_name else ""
+    applicant_full_name = f"{clean_first} {clean_last}".strip()
+
+    if not clean_first or not clean_last or not phone.strip() or not home_address.strip():
+        raise ValueError("نام، نام خانوادگی، شماره تماس و نشانی منزل متقاضی الزامی هستند.")
     if not department.strip() or not job_title.strip():
         raise ValueError("بخش و عنوان شغلی الزامی هستند.")
 
     req = HiringRequest(
         requester_id=requester.id,
-        applicant_name=applicant_name.strip(),
+        applicant_name=applicant_full_name,
         phone=phone.strip(),
         home_address=home_address.strip(),
         work_history=work_history.strip() if work_history and work_history.strip() else None,
@@ -177,12 +622,14 @@ def review_hiring_request(
 
     created_user: User | None = None
     if approve:
-        existing = {u[0] for u in db.query(User.username).all()}
-        username = _slugify_username(req.applicant_name, existing)
+        name_parts = req.applicant_name.strip().split(" ", 1)
+        first_part = name_parts[0]
+        last_part = name_parts[1] if len(name_parts) > 1 else ""
+        username = _build_unique_username(db, first_part, last_part, fallback_prefix="staff")
         temp_password = initial_password if initial_password else secrets.token_urlsafe(8)
         created_user = User(
             username=username,
-            full_name=req.applicant_name,
+            full_name=req.applicant_name.strip(),
             phone=req.phone,
             role="staff",
             department=req.department,
