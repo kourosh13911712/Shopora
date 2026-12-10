@@ -26,6 +26,7 @@ from src.shopora.modules.auth_users.service import (
     review_hiring_request,
     submit_hiring_request,
 )
+from src.shopora.modules.store.store_view import StoreManagementTab
 
 
 ROLE_LABELS = {
@@ -43,16 +44,15 @@ STATUS_LABELS = {
 
 
 class MainDashboardWindow(QWidget):
-    """RTL main dashboard with role-aware user management, hiring, and password reset."""
+    """RTL main dashboard with role-aware user management, hiring, password reset, and store info."""
 
     def __init__(self, store_name: str, current_user: User) -> None:
         super().__init__()
         self.store_name = store_name
         self.current_user = current_user
 
-        self.setWindowTitle(f"Shopora — {store_name}")
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        self.setMinimumSize(860, 580)
+        self.setMinimumSize(880, 600)
         self.setFont(QFont("Tahoma", 10))
         self._apply_styles()
 
@@ -60,12 +60,10 @@ class MainDashboardWindow(QWidget):
         root.setContentsMargins(20, 20, 20, 20)
         root.setSpacing(12)
 
-        header = QLabel(
-            f"فروشگاه: {store_name}   |   کاربر: {current_user.full_name} ({current_user.username})   |   "
-            f"نقش: {ROLE_LABELS.get(current_user.role, current_user.role)}"
-        )
-        header.setObjectName("HeaderBar")
-        root.addWidget(header)
+        self.header = QLabel()
+        self.header.setObjectName("HeaderBar")
+        self._refresh_header()
+        root.addWidget(self.header)
 
         if current_user.must_change_password:
             warn = QLabel(
@@ -82,6 +80,13 @@ class MainDashboardWindow(QWidget):
             self.tabs.addTab(self._build_hiring_review_tab(), "بررسی درخواست‌های استخدام")
             self.tabs.addTab(self._build_password_reset_tab(), "بازیابی رمز عبور")
             self.tabs.addTab(self._build_hiring_submit_tab(), "ثبت درخواست استخدام")
+            self.tabs.addTab(
+                StoreManagementTab(
+                    current_user=self.current_user,
+                    on_store_updated=self._on_store_name_updated,
+                ),
+                "فروشگاه و گزارش فعالیت",
+            )
         elif current_user.role == "department_manager":
             self.tabs.addTab(self._build_hiring_submit_tab(), "ثبت درخواست استخدام")
             self.tabs.addTab(self._build_my_hiring_tab(), "وضعیت درخواست‌های من")
@@ -95,6 +100,17 @@ class MainDashboardWindow(QWidget):
                 )
             )
             self.tabs.addTab(info, "نمای کلی حساب")
+
+    def _refresh_header(self) -> None:
+        self.setWindowTitle(f"Shopora — {self.store_name}")
+        self.header.setText(
+            f"فروشگاه: {self.store_name}   |   کاربر: {self.current_user.full_name} "
+            f"({self.current_user.username})   |   نقش: {ROLE_LABELS.get(self.current_user.role, self.current_user.role)}"
+        )
+
+    def _on_store_name_updated(self, new_store_name: str) -> None:
+        self.store_name = new_store_name
+        self._refresh_header()
 
     def _apply_styles(self) -> None:
         self.setStyleSheet(
@@ -145,6 +161,20 @@ class MainDashboardWindow(QWidget):
             }
             QPushButton:hover {
                 background-color: #cbd5e1;
+            }
+            QPushButton#SpinStepBtn {
+                background-color: #e2e8f0;
+                color: #0f172a;
+                border: 1px solid #94a3b8;
+                border-radius: 6px;
+                padding: 0px;
+                font-size: 12px;
+                font-weight: bold;
+            }
+            QPushButton#SpinStepBtn:hover {
+                background-color: #bfdbfe;
+                border-color: #2563eb;
+                color: #1e3a8a;
             }
             QPushButton#PrimaryButton {
                 background-color: #2563eb;
