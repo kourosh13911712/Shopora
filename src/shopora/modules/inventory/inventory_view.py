@@ -30,6 +30,10 @@ MOVEMENT_LABELS = {
     "ADJUST": "اصلاح موجودی",
 }
 
+def _fmt_clean(value: float) -> str:
+    if float(value).is_integer():
+        return f"{int(round(value)):,}"
+    return f"{value:,.2f}".rstrip("0").rstrip(".")
 
 class InventoryManagementTab(QWidget):
     """RTL inventory and product catalog management tab."""
@@ -315,8 +319,8 @@ class InventoryManagementTab(QWidget):
                     p.name,
                     p.category,
                     p.unit,
-                    f"{p.cost_price:g}",
-                    f"{p.sale_price:g}",
+                    _fmt_clean(p.cost_price),
+                    _fmt_clean(p.sale_price),
                     str(p.stock_qty),
                     str(p.min_stock),
                     status_txt,
