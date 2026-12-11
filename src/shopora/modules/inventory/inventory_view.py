@@ -30,10 +30,12 @@ MOVEMENT_LABELS = {
     "ADJUST": "اصلاح موجودی",
 }
 
+
 def _fmt_clean(value: float) -> str:
     if float(value).is_integer():
         return f"{int(round(value)):,}"
     return f"{value:,.2f}".rstrip("0").rstrip(".")
+
 
 class InventoryManagementTab(QWidget):
     """RTL inventory and product catalog management tab."""
@@ -62,6 +64,20 @@ class InventoryManagementTab(QWidget):
         summary_bar.addWidget(refresh_btn)
         root.addLayout(summary_bar)
 
+        # نوار جستجوی سریع بالای جدول محصولات
+        search_bar = QHBoxLayout()
+        search_label = QLabel("جستجوی کالا:")
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("جستجو بر اساس نام کالا یا کد (SKU)...")
+        self.search_input.textChanged.connect(self._load_products)
+        clear_search_btn = QPushButton("پاک کردن جستجو")
+        clear_search_btn.clicked.connect(self.search_input.clear)
+        search_bar.addWidget(search_label)
+        search_bar.addWidget(self.search_input, stretch=1)
+        search_bar.addWidget(clear_search_btn)
+        root.addLayout(search_bar)
+
+        # جدول محصولات
         self.products_table = QTableWidget(0, 10)
         self.products_table.setHorizontalHeaderLabels(
             [
@@ -192,12 +208,14 @@ class InventoryManagementTab(QWidget):
         self.selected_product_label.setText(f"{name_txt} ({sku_txt})")
         try:
             if sale_item:
-                self.edit_sale_price.setValue(int(float(sale_item.text())))
+                clean_sale = sale_item.text().replace(",", "").strip()
+                self.edit_sale_price.setValue(int(float(clean_sale)))
         except ValueError:
             pass
         try:
             if min_item:
-                self.edit_min_stock.setValue(int(min_item.text()))
+                clean_min = min_item.text().replace(",", "").strip()
+                self.edit_min_stock.setValue(int(clean_min))
         except ValueError:
             pass
 
@@ -290,7 +308,7 @@ class InventoryManagementTab(QWidget):
         QMessageBox.information(
             self,
             "به‌روزرسانی موفق",
-            f"قیمت فروش ({updated.sale_price:g}) و حداقل موجودی هشدار ({updated.min_stock}) برای «{updated.name}» ذخیره شد.",
+            f"قیمت فروش ({_fmt_clean(updated.sale_price)}) و حداقل موجودی هشدار ({updated.min_stock}) برای «{updated.name}» ذخیره شد.",
         )
         self._reload_all()
 
@@ -306,6 +324,15 @@ class InventoryManagementTab(QWidget):
             self.summary_label.setText(
                 f"تعداد کل کالاها: {len(products)}   |   کالاهای در حد/زیر حداقل موجودی: {low_stock_count}"
             )
+
+            query_text = self.search_input.text().strip().lower()
+            if query_text:
+                products = [
+                    p
+                    for p in products
+                    if query_text in (p.name or "").lower() or query_text in (p.sku or "").lower()
+                ]
+
             self.products_table.setRowCount(len(products))
             for r_idx, p in enumerate(products):
                 status_txt = (
