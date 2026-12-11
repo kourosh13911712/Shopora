@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 import hashlib
 import os
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.shopora.db.session import Base
@@ -184,6 +184,95 @@ class PasswordResetRequest(Base):
     requester: Mapped["User"] = relationship(foreign_keys=[requester_id])
     resolved_by: Mapped["User | None"] = relationship(foreign_keys=[resolved_by_id])
 
+
+class Product(Base):
+    __tablename__ = "products"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    sku: Mapped[str] = mapped_column(String(100), unique=True, index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    category: Mapped[str] = mapped_column(String(100), default="عمومی", nullable=False)
+    unit: Mapped[str] = mapped_column(String(40), default="عدد", nullable=False)
+    cost_price: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    sale_price: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    stock_qty: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    min_stock: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+class StockMovement(Base):
+    __tablename__ = "stock_movements"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), nullable=False)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    movement_type: Mapped[str] = mapped_column(String(20), nullable=False)  # IN | OUT | ADJUST
+    quantity_delta: Mapped[int] = mapped_column(Integer, nullable=False)
+    stock_before: Mapped[int] = mapped_column(Integer, nullable=False)
+    stock_after: Mapped[int] = mapped_column(Integer, nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+    product: Mapped["Product"] = relationship(foreign_keys=[product_id])
+    actor: Mapped["User | None"] = relationship(foreign_keys=[actor_id])
+
+class SaleInvoice(Base):
+    __tablename__ = "sale_invoices"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    invoice_number: Mapped[str] = mapped_column(String(60), unique=True, index=True, nullable=False)
+    cashier_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    payment_method: Mapped[str] = mapped_column(String(30), default="CARD", nullable=False)  # CASH | CARD | TRANSFER
+    subtotal: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    discount_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    total_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+    cashier: Mapped["User | None"] = relationship(foreign_keys=[cashier_id])
+
+class SaleInvoiceItem(Base):
+    __tablename__ = "sale_invoice_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey("sale_invoices.id"), nullable=False)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    unit_price: Mapped[float] = mapped_column(Float, nullable=False)
+    line_total: Mapped[float] = mapped_column(Float, nullable=False)
+
+    invoice: Mapped["SaleInvoice"] = relationship(foreign_keys=[invoice_id])
+    product: Mapped["Product"] = relationship(foreign_keys=[product_id])
+
+class AccountingEntry(Base):
+    __tablename__ = "accounting_entries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    entry_type: Mapped[str] = mapped_column(String(20), nullable=False)  # EXPENSE | INCOME
+    category: Mapped[str] = mapped_column(String(100), default="عمومی", nullable=False)
+    payment_method: Mapped[str] = mapped_column(String(30), default="CARD", nullable=False)  # CASH | CARD | TRANSFER
+    amount: Mapped[float] = mapped_column(Float, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    reference_code: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+    actor: Mapped["User | None"] = relationship(foreign_keys=[actor_id])
 
 class ActivityLog(Base):
     __tablename__ = "activity_logs"

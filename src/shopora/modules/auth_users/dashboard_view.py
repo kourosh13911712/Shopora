@@ -1,4 +1,7 @@
 from PySide6.QtCore import Qt
+from src.shopora.modules.accounting.accounting_view import AccountingManagementTab
+from src.shopora.modules.pos.pos_view import PosCheckoutTab
+from src.shopora.modules.inventory.inventory_view import InventoryManagementTab
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QComboBox,
@@ -90,6 +93,9 @@ class MainDashboardWindow(QWidget):
         root.addWidget(self.tabs, stretch=1)
 
         if current_user.role == "main_admin":
+            self.tabs.addTab(AccountingManagementTab(current_user=self.current_user), "حسابداری")
+            self.tabs.addTab(PosCheckoutTab(current_user=self.current_user), "صندوق فروش (POS)")
+            self.tabs.addTab(InventoryManagementTab(current_user=self.current_user), "کالا و انبارداری")
             self.tabs.addTab(self._build_users_tab(), "مدیریت کاربران")
             self.tabs.addTab(self._build_all_staff_overview_tab(), "لیست کارمندان و وضعیت")
             self.tabs.addTab(self._build_hiring_review_tab(), "بررسی درخواست‌های استخدام")
@@ -105,12 +111,18 @@ class MainDashboardWindow(QWidget):
                 "فروشگاه و گزارش فعالیت",
             )
         elif current_user.role == "department_manager":
+            self.tabs.addTab(AccountingManagementTab(current_user=self.current_user), "حسابداری")
+            self.tabs.addTab(PosCheckoutTab(current_user=self.current_user), "صندوق فروش (POS)")
+            self.tabs.addTab(InventoryManagementTab(current_user=self.current_user), "کالا و انبارداری")
             self.tabs.addTab(self._build_my_department_staff_tab(), "کارمندان بخش من")
             self.tabs.addTab(self._build_hiring_submit_tab(), "ثبت درخواست استخدام")
             self.tabs.addTab(self._build_deletion_submit_tab(), "درخواست حذف/اخراج کاربر")
             self.tabs.addTab(self._build_reactivation_submit_tab(), "درخواست فعال‌سازی مجدد")
             self.tabs.addTab(self._build_my_requests_tab(), "وضعیت درخواست‌های من")
         else:
+            self.tabs.addTab(AccountingManagementTab(current_user=self.current_user), "حسابداری")
+            self.tabs.addTab(PosCheckoutTab(current_user=self.current_user), "صندوق فروش (POS)")
+            self.tabs.addTab(InventoryManagementTab(current_user=self.current_user), "موجودی و انبار")
             self.tabs.addTab(self._build_resignation_submit_tab(), "ارسال فرم استعفا")
             self.tabs.addTab(self._build_my_resignations_tab(), "وضعیت استعفای من")
 
