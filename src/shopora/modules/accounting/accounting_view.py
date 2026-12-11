@@ -64,7 +64,7 @@ def _fmt_currency(value: float, currency: str) -> str:
 
 
 class AccountingManagementTab(QWidget):
-    """RTL accounting tab with financial summary, expense/income entry, and ledger table."""
+    """RTL accounting tab with financial summary, expense/income entry, filter/search, and ledger table."""
 
     def __init__(self, current_user: User) -> None:
         super().__init__()
@@ -90,7 +90,31 @@ class AccountingManagementTab(QWidget):
 
         root.addWidget(self._build_entry_box())
 
-        root.addWidget(QLabel("دفتر ثبت هزینه‌ها و درآمدهای متفرقه:"))
+        # نوار فیلتر نوع سند و جستجو بالای جدول اسناد مالی
+        filter_bar = QHBoxLayout()
+        filter_bar.addWidget(QLabel("دفتر ثبت هزینه‌ها و درآمدهای متفرقه:"))
+        filter_bar.addStretch()
+
+        self.filter_type_combo = QComboBox()
+        self.filter_type_combo.addItem("همه اسناد", "ALL")
+        self.filter_type_combo.addItem("فقط هزینه‌ها", "EXPENSE")
+        self.filter_type_combo.addItem("فقط درآمدهای متفرقه", "INCOME")
+        self.filter_type_combo.currentIndexChanged.connect(self._load_entries_table)
+
+        self.filter_search_input = QLineEdit()
+        self.filter_search_input.setPlaceholderText("جستجو در دسته‌بندی، کد مرجع یا شرح...")
+        self.filter_search_input.textChanged.connect(self._load_entries_table)
+
+        clear_filter_btn = QPushButton("پاک کردن فیلتر")
+        clear_filter_btn.clicked.connect(self._clear_filters)
+
+        filter_bar.addWidget(QLabel("نوع سند:"))
+        filter_bar.addWidget(self.filter_type_combo)
+        filter_bar.addWidget(self.filter_search_input)
+        filter_bar.addWidget(clear_filter_btn)
+        root.addLayout(filter_bar)
+
+        # جدول اسناد مالی
         self.entries_table = QTableWidget(0, 7)
         self.entries_table.setHorizontalHeaderLabels(
             ["شناسه", "نوع سند", "دسته‌بندی", "روش پرداخت", "مبلغ", "کد مرجع", "شرح"]
@@ -138,6 +162,10 @@ class AccountingManagementTab(QWidget):
         form.addRow("شرح:", self.desc_input)
         form.addRow("", submit_btn)
         return box
+
+    def _clear_filters(self) -> None:
+        self.filter_type_combo.setCurrentIndex(0)
+        self.filter_search_input.clear()
 
     def _submit_entry(self) -> None:
         db = SessionLocal()
@@ -198,7 +226,22 @@ class AccountingManagementTab(QWidget):
     def _load_entries_table(self) -> None:
         db = SessionLocal()
         try:
-            entries = db.query(AccountingEntry).order_by(AccountingEntry.id.desc()).limit(100).all()
+            entries = db.query(AccountingEntry).order_by(AccountingEntry.id.desc()).limit(200).all()
+
+            selected_type = self.filter_type_combo.currentData()
+            if selected_type in {"EXPENSE", "INCOME"}:
+                entries = [e for e in entries if e.entry_type == selected_type]
+
+            query_text = self.filter_search_input.text().strip().lower()
+            if query_text:
+                entries = [
+                    e
+                    for e in entries
+                    if query_text in (e.category or "").lower()
+                    or query_text in (e.description or "").lower()
+                    or query_text in (e.reference_code or "").lower()
+                ]
+
             self.entries_table.setRowCount(len(entries))
             for r_idx, e in enumerate(entries):
                 vals = [
