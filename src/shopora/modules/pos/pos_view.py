@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from src.shopora.db.models import Product, SaleInvoice, Store, User
+from src.shopora.db.models import Product, SaleInvoice, SaleInvoiceItem, Store, User
 from src.shopora.db.session import SessionLocal
 from src.shopora.modules.pos.service import create_sale_invoice
 
@@ -56,7 +56,7 @@ def _fmt_currency(value: float, currency: str) -> str:
 
 
 class PosCheckoutTab(QWidget):
-    """RTL Point-of-Sale checkout tab with cart, stock deduction, and sales history."""
+    """RTL Point-of-Sale checkout tab with cart, stock deduction, sales history, and invoice item details."""
 
     def __init__(self, current_user: User) -> None:
         super().__init__()
@@ -67,9 +67,10 @@ class PosCheckoutTab(QWidget):
         # سبد خرید: {product_id: {"product_id": int, "name": str, "unit_price": float, "qty": int}}
         self.cart: dict[int, dict] = {}
         self._products_cache: dict[int, Product] = {}
+        self._invoice_ids_by_row: list[int] = []
 
         root = QVBoxLayout(self)
-        root.setSpacing(12)
+        root.setSpacing(10)
 
         top_row = QHBoxLayout()
         top_row.setSpacing(12)
@@ -98,12 +99,25 @@ class PosCheckoutTab(QWidget):
         cart_actions.addWidget(refresh_prod_btn)
         root.addLayout(cart_actions)
 
-        root.addWidget(QLabel("آخرین فاکتورهای فروش ثبت‌شده:"))
+        root.addWidget(QLabel("آخرین فاکتورهای فروش ثبت‌شده (برای دیدن اقلام، روی یک فاکتور کلیک کنید):"))
         self.invoices_table = QTableWidget(0, 6)
         self.invoices_table.setHorizontalHeaderLabels(
             ["شماره فاکتور", "روش پرداخت", "جمع جزء", "تخفیف", "مبلغ نهایی", "توضیح"]
         )
+        self.invoices_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.invoices_table.currentCellChanged.connect(self._on_invoice_selected)
         root.addWidget(self.invoices_table, stretch=1)
+
+        self.invoice_items_label = QLabel("جزئیات اقلام فاکتور انتخاب‌شده: هیچ فاکتوری انتخاب نشده است")
+        self.invoice_items_label.setStyleSheet("font-weight: bold;")
+        root.addWidget(self.invoice_items_label)
+
+        self.invoice_items_table = QTableWidget(0, 4)
+        self.invoice_items_table.setHorizontalHeaderLabels(
+            ["نام کالا", "تعداد", "قیمت واحد", "جمع ردیف"]
+        )
+        self.invoice_items_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        root.addWidget(self.invoice_items_table, stretch=1)
 
         self._reload_data()
 
@@ -294,6 +308,7 @@ class PosCheckoutTab(QWidget):
         db = SessionLocal()
         try:
             invoices = db.query(SaleInvoice).order_by(SaleInvoice.id.desc()).limit(50).all()
+            self._invoice_ids_by_row = [inv.id for inv in invoices]
             self.invoices_table.setRowCount(len(invoices))
             for r_idx, inv in enumerate(invoices):
                 vals = [
@@ -306,5 +321,46 @@ class PosCheckoutTab(QWidget):
                 ]
                 for c_idx, v in enumerate(vals):
                     self.invoices_table.setItem(r_idx, c_idx, QTableWidgetItem(v))
+        finally:
+            db.close()
+
+        if self._invoice_ids_by_row:
+            self.invoices_table.selectRow(0)
+            self._load_invoice_items(self._invoice_ids_by_row[0])
+        else:
+            self.invoice_items_label.setText("جزئیات اقلام فاکتور انتخاب‌شده: هیچ فاکتوری ثبت نشده است")
+            self.invoice_items_table.setRowCount(0)
+
+    def _on_invoice_selected(self, row: int, _col: int, _prev_row: int, _prev_col: int) -> None:
+        if row < 0 or row >= len(self._invoice_ids_by_row):
+            self.invoice_items_label.setText("جزئیات اقلام فاکتور انتخاب‌شده: هیچ فاکتوری انتخاب نشده است")
+            self.invoice_items_table.setRowCount(0)
+            return
+        self._load_invoice_items(self._invoice_ids_by_row[row])
+
+    def _load_invoice_items(self, invoice_id: int) -> None:
+        db = SessionLocal()
+        try:
+            invoice = db.query(SaleInvoice).filter(SaleInvoice.id == invoice_id).first()
+            rows = (
+                db.query(SaleInvoiceItem, Product.name)
+                .outerjoin(Product, SaleInvoiceItem.product_id == Product.id)
+                .filter(SaleInvoiceItem.invoice_id == invoice_id)
+                .order_by(SaleInvoiceItem.id.asc())
+                .all()
+            )
+            inv_num = invoice.invoice_number if invoice else f"#{invoice_id}"
+            self.invoice_items_label.setText(f"جزئیات اقلام فاکتور «{inv_num}» ({len(rows)} قلم):")
+            self.invoice_items_table.setRowCount(len(rows))
+            for r_idx, (item, prod_name) in enumerate(rows):
+                display_name = prod_name or f"کالای #{item.product_id}"
+                vals = [
+                    display_name,
+                    str(item.quantity),
+                    _fmt_currency(item.unit_price, self.currency),
+                    _fmt_currency(item.line_total, self.currency),
+                ]
+                for c_idx, v in enumerate(vals):
+                    self.invoice_items_table.setItem(r_idx, c_idx, QTableWidgetItem(v))
         finally:
             db.close()
