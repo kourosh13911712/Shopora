@@ -46,7 +46,7 @@ class InventoryManagementTab(QWidget):
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
 
         root = QVBoxLayout(self)
-        root.setSpacing(12)
+        root.setSpacing(10)
 
         top_row = QHBoxLayout()
         top_row.setSpacing(12)
@@ -58,26 +58,27 @@ class InventoryManagementTab(QWidget):
         summary_bar = QHBoxLayout()
         self.summary_label = QLabel()
         refresh_btn = QPushButton("به‌روزرسانی انبار و حرکات")
+        refresh_btn.setFixedHeight(30)
         refresh_btn.clicked.connect(self._reload_all)
         summary_bar.addWidget(self.summary_label)
         summary_bar.addStretch()
         summary_bar.addWidget(refresh_btn)
         root.addLayout(summary_bar)
 
-        # نوار جستجوی سریع بالای جدول محصولات
         search_bar = QHBoxLayout()
         search_label = QLabel("جستجوی کالا:")
         self.search_input = QLineEdit()
+        self.search_input.setFixedHeight(30)
         self.search_input.setPlaceholderText("جستجو بر اساس نام کالا یا کد (SKU)...")
         self.search_input.textChanged.connect(self._load_products)
         clear_search_btn = QPushButton("پاک کردن جستجو")
+        clear_search_btn.setFixedHeight(30)
         clear_search_btn.clicked.connect(self.search_input.clear)
         search_bar.addWidget(search_label)
         search_bar.addWidget(self.search_input, stretch=1)
         search_bar.addWidget(clear_search_btn)
         root.addLayout(search_bar)
 
-        # جدول محصولات
         self.products_table = QTableWidget(0, 10)
         self.products_table.setHorizontalHeaderLabels(
             [
@@ -106,29 +107,35 @@ class InventoryManagementTab(QWidget):
 
         self._reload_all()
 
+    def _style_input(self, widget: QWidget) -> QWidget:
+        widget.setFixedHeight(30)
+        return widget
+
     def _build_create_product_box(self) -> QGroupBox:
         box = QGroupBox("ثبت کالای جدید")
         form = QFormLayout(box)
+        form.setVerticalSpacing(6)
+        form.setHorizontalSpacing(10)
 
-        self.p_sku = QLineEdit()
+        self.p_sku = self._style_input(QLineEdit())
         self.p_sku.setPlaceholderText("مثال: PRD-101")
-        self.p_name = QLineEdit()
+        self.p_name = self._style_input(QLineEdit())
         self.p_name.setPlaceholderText("نام کالا")
-        self.p_category = QLineEdit("عمومی")
-        self.p_unit = QLineEdit("عدد")
+        self.p_category = self._style_input(QLineEdit("عمومی"))
+        self.p_unit = self._style_input(QLineEdit("عدد"))
 
-        self.p_cost = QSpinBox()
+        self.p_cost = self._style_input(QSpinBox())
         self.p_cost.setRange(0, 2_000_000_000)
         self.p_cost.setSingleStep(1000)
 
-        self.p_sale = QSpinBox()
+        self.p_sale = self._style_input(QSpinBox())
         self.p_sale.setRange(0, 2_000_000_000)
         self.p_sale.setSingleStep(1000)
 
-        self.p_stock = QSpinBox()
+        self.p_stock = self._style_input(QSpinBox())
         self.p_stock.setRange(0, 1_000_000)
 
-        self.p_min_stock = QSpinBox()
+        self.p_min_stock = self._style_input(QSpinBox())
         self.p_min_stock.setRange(0, 1_000_000)
         self.p_min_stock.setValue(5)
 
@@ -143,6 +150,7 @@ class InventoryManagementTab(QWidget):
 
         btn = QPushButton("ثبت کالا")
         btn.setObjectName("PrimaryButton")
+        btn.setFixedHeight(32)
         btn.clicked.connect(self._create_product)
         form.addRow("", btn)
         return box
@@ -150,34 +158,38 @@ class InventoryManagementTab(QWidget):
     def _build_movement_box(self) -> QGroupBox:
         box = QGroupBox("ثبت حرکت انبار / ویرایش قیمت و حداقل موجودی")
         form = QFormLayout(box)
+        form.setVerticalSpacing(6)
+        form.setHorizontalSpacing(10)
 
         self.selected_product_label = QLabel("هیچ کالایی انتخاب نشده است")
         self.selected_product_id: int | None = None
 
-        self.m_type = QComboBox()
+        self.m_type = self._style_input(QComboBox())
         self.m_type.addItem("ورود به انبار", "IN")
         self.m_type.addItem("خروج از انبار", "OUT")
         self.m_type.addItem("اصلاح موجودی (تعیین موجودی واقعی)", "ADJUST")
 
-        self.m_qty = QSpinBox()
+        self.m_qty = self._style_input(QSpinBox())
         self.m_qty.setRange(0, 1_000_000)
         self.m_qty.setValue(1)
 
-        self.m_note = QLineEdit()
+        self.m_note = self._style_input(QLineEdit())
         self.m_note.setPlaceholderText("شماره فاکتور یا دلیل حرکت انبار")
 
         move_btn = QPushButton("ثبت حرکت انبار")
         move_btn.setObjectName("SuccessButton")
+        move_btn.setFixedHeight(32)
         move_btn.clicked.connect(self._record_movement)
 
-        self.edit_sale_price = QSpinBox()
+        self.edit_sale_price = self._style_input(QSpinBox())
         self.edit_sale_price.setRange(0, 2_000_000_000)
         self.edit_sale_price.setSingleStep(1000)
 
-        self.edit_min_stock = QSpinBox()
+        self.edit_min_stock = self._style_input(QSpinBox())
         self.edit_min_stock.setRange(0, 1_000_000)
 
         update_price_btn = QPushButton("ذخیره قیمت فروش و حداقل موجودی")
+        update_price_btn.setFixedHeight(32)
         update_price_btn.clicked.connect(self._update_selected_product)
 
         form.addRow("کالای انتخاب‌شده:", self.selected_product_label)
