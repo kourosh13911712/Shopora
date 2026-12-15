@@ -68,7 +68,7 @@ class SetupWizardWindow(QWidget):
     def __init__(self, on_completed=None) -> None:
         super().__init__()
         self.on_completed = on_completed
-        self.setWindowTitle("راه‌اندازی اولیه Shopora — نسخه ۱.۰.۰")
+        self.setWindowTitle("راه‌اندازی اولیه Shopora — نسخه ۱.۰.۱")
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.setMinimumSize(620, 520)
 

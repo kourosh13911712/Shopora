@@ -21,7 +21,7 @@ class LoginWindow(QWidget):
     def __init__(self, on_login_success=None) -> None:
         super().__init__()
         self.on_login_success = on_login_success
-        self.setWindowTitle("ورود به Shopora — نسخه ۱.۰.۰")
+        self.setWindowTitle("ورود به Shopora — نسخه ۱.۰.۱")
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.setMinimumSize(440, 300)
 

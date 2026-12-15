@@ -734,3 +734,237 @@ def resolve_password_reset(
     db.commit()
     db.refresh(reset_req)
     return reset_req, generated_temp
+
+def submit_password_reset_request(
+    db: Session,
+    *,
+    requester: User,
+    target_username: str,
+    reason: str,
+    requested_mode: str = "TEMP_ONE_TIME",
+    manager_note: str | None = None,
+) -> PasswordResetRequest:
+    """Submit a password reset request.
+    - Staff submissions start as PENDING for department manager review/forwarding.
+    - Department manager submissions are forwarded directly to main_admin (FORWARDED_TO_ADMIN).
+    """
+    clean_username = (target_username or "").strip() or requester.username
+    clean_reason = (reason or "").strip()
+    if not clean_reason:
+        raise ValueError("ثبت دلیل درخواست بازیابی رمز عبور الزامی است.")
+
+    mode = (requested_mode or "TEMP_ONE_TIME").strip().upper()
+    if mode not in {"TEMP_ONE_TIME", "SET_NEW_PASSWORD"}:
+        raise ValueError("نوع بازیابی درخواستی نامعتبر است.")
+
+    target_user = db.query(User).filter(User.username == clean_username).first()
+    if target_user is None:
+        raise ValueError("کاربر مورد نظر یافت نشد.")
+
+    now = datetime.now(timezone.utc)
+    if requester.role == "department_manager":
+        status = "FORWARDED_TO_ADMIN"
+        mgr_id = requester.id
+        mgr_note = (manager_note or "ارسال مستقیم توسط مدیر بخش").strip()
+        fwd_at = now
+    else:
+        status = "PENDING"
+        mgr_id = None
+        mgr_note = None
+        fwd_at = None
+
+    req = PasswordResetRequest(
+        target_user_id=target_user.id,
+        requester_id=requester.id,
+        reason=clean_reason,
+        reset_mode=mode,
+        status=status,
+        manager_reviewed_by_id=mgr_id,
+        manager_note=mgr_note,
+        manager_forwarded_at=fwd_at,
+    )
+    db.add(req)
+    db.flush()
+
+    db.add(
+        ActivityLog(
+            actor_id=requester.id,
+            action="PASSWORD_RESET_REQUEST_SUBMITTED",
+            entity_type="password_reset_request",
+            entity_id=str(req.id),
+            details=(
+                f"User '{requester.username}' submitted password reset request #{req.id} "
+                f"for '{target_user.username}' with status '{status}'."
+            ),
+        )
+    )
+    db.commit()
+    db.refresh(req)
+    return req
+
+
+def forward_password_reset_request(
+    db: Session,
+    *,
+    manager: User,
+    request_id: int,
+    approve: bool,
+    note_or_reason: str,
+) -> PasswordResetRequest:
+    """Department manager reviews a pending password reset request and forwards it to main_admin or rejects it."""
+    if manager.role not in {"department_manager", "main_admin"}:
+        raise PermissionError("فقط مدیر بخش یا مدیر اصلی مجاز به بررسی و ارسال درخواست به مدیر اصلی است.")
+
+    req = db.query(PasswordResetRequest).filter(PasswordResetRequest.id == request_id).first()
+    if req is None:
+        raise ValueError("درخواست بازیابی رمز عبور یافت نشد.")
+    if req.status != "PENDING":
+        raise ValueError("تنها درخواست‌های در وضعیت «در انتظار بررسی» قابل اقدام هستند.")
+
+    clean_text = (note_or_reason or "").strip()
+    if not clean_text:
+        raise ValueError("ثبت توضیح مدیر بخش یا دلیل رد الزامی است.")
+
+    now = datetime.now(timezone.utc)
+    req.manager_reviewed_by_id = manager.id
+    req.manager_forwarded_at = now
+
+    if approve:
+        req.status = "FORWARDED_TO_ADMIN"
+        req.manager_note = clean_text
+        action = "PASSWORD_RESET_FORWARDED_TO_ADMIN"
+        details = f"Manager '{manager.username}' forwarded password reset request #{req.id} to main_admin."
+    else:
+        req.status = "REJECTED"
+        req.rejection_reason = clean_text
+        action = "PASSWORD_RESET_REJECTED_BY_MANAGER"
+        details = f"Manager '{manager.username}' rejected password reset request #{req.id}: {clean_text}"
+
+    db.add(
+        ActivityLog(
+            actor_id=manager.id,
+            action=action,
+            entity_type="password_reset_request",
+            entity_id=str(req.id),
+            details=details,
+        )
+    )
+    db.commit()
+    db.refresh(req)
+    return req
+
+
+def review_password_reset_request(
+    db: Session,
+    *,
+    admin: User,
+    request_id: int,
+    approve: bool,
+    mode: str | None = None,
+    new_password: str | None = None,
+    rejection_reason: str | None = None,
+) -> tuple[PasswordResetRequest, str | None]:
+    """Main admin approves and executes a password reset request or rejects it with a reason."""
+    if admin.role != "main_admin":
+        raise PermissionError("فقط مدیر اصلی می‌تواند درخواست بازیابی رمز عبور را تأیید یا رد نهایی کند.")
+
+    req = db.query(PasswordResetRequest).filter(PasswordResetRequest.id == request_id).first()
+    if req is None:
+        raise ValueError("درخواست بازیابی رمز عبور یافت نشد.")
+    if req.status not in {"PENDING", "FORWARDED_TO_ADMIN"}:
+        raise ValueError("این درخواست قبلاً تعیین تکلیف شده است.")
+
+    now = datetime.now(timezone.utc)
+    if not approve:
+        clean_reason = (rejection_reason or "").strip()
+        if not clean_reason:
+            raise ValueError("ثبت دلیل رد درخواست توسط مدیر اصلی الزامی است.")
+        req.status = "REJECTED"
+        req.resolved_by_id = admin.id
+        req.rejection_reason = clean_reason
+        req.resolved_at = now
+
+        db.add(
+            ActivityLog(
+                actor_id=admin.id,
+                action="PASSWORD_RESET_REJECTED_BY_ADMIN",
+                entity_type="password_reset_request",
+                entity_id=str(req.id),
+                details=f"Main admin '{admin.username}' rejected password reset request #{req.id}: {clean_reason}",
+            )
+        )
+        db.commit()
+        db.refresh(req)
+        return req, None
+
+    target_user = db.query(User).filter(User.id == req.target_user_id).first()
+    if target_user is None:
+        raise ValueError("کاربر هدف یافت نشد.")
+
+    effective_mode = (mode or req.reset_mode or "TEMP_ONE_TIME").strip().upper()
+    generated_temp: str | None = None
+
+    if effective_mode == "TEMP_ONE_TIME":
+        generated_temp = secrets.token_urlsafe(8)
+        target_user.password_hash = hash_password(generated_temp)
+        target_user.must_change_password = True
+    elif effective_mode == "SET_NEW_PASSWORD":
+        if not new_password or len(new_password.strip()) < 6:
+            raise ValueError("رمز عبور جدید باید حداقل ۶ کاراکتر باشد.")
+        target_user.password_hash = hash_password(new_password.strip())
+        target_user.must_change_password = False
+    else:
+        raise ValueError("حالت بازیابی رمز عبور نامعتبر است.")
+
+    req.reset_mode = effective_mode
+    req.status = "COMPLETED"
+    req.resolved_by_id = admin.id
+    req.resolved_at = now
+
+    db.add(
+        ActivityLog(
+            actor_id=admin.id,
+            action="PASSWORD_RESET_COMPLETED",
+            entity_type="password_reset_request",
+            entity_id=str(req.id),
+            details=(
+                f"Main admin '{admin.username}' completed password reset request #{req.id} "
+                f"({effective_mode}) for user '{target_user.username}'."
+            ),
+        )
+    )
+    db.commit()
+    db.refresh(req)
+    return req, generated_temp
+
+
+def change_user_password(
+    db: Session,
+    *,
+    user_id: int,
+    current_password: str,
+    new_password: str,
+) -> User:
+    user = db.query(User).filter(User.id == user_id).first()
+    if user is None:
+        raise ValueError("کاربر یافت نشد.")
+    if not verify_password(current_password or "", user.password_hash):
+        raise ValueError("رمز عبور فعلی یا رمز موقت اشتباه است.")
+    clean_new = (new_password or "").strip()
+    if len(clean_new) < 6:
+        raise ValueError("رمز عبور جدید باید حداقل ۶ کاراکتر باشد.")
+    user.password_hash = hash_password(clean_new)
+    if hasattr(user, "must_change_password"):
+        user.must_change_password = False
+    db.add(
+        ActivityLog(
+            actor_id=user.id,
+            action="PASSWORD_CHANGED",
+            entity_type="user",
+            entity_id=str(user.id),
+            details=f"User '{user.username}' changed their password.",
+        )
+    )
+    db.commit()
+    db.refresh(user)
+    return user

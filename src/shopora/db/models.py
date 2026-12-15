@@ -174,7 +174,15 @@ class PasswordResetRequest(Base):
     )  # TEMP_ONE_TIME | SET_NEW_PASSWORD
     status: Mapped[str] = mapped_column(
         String(30), default="PENDING", nullable=False
-    )  # PENDING | COMPLETED | REJECTED
+    )  # PENDING | FORWARDED_TO_ADMIN | COMPLETED | REJECTED
+    manager_reviewed_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    manager_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    manager_forwarded_at: Mapped[DateTime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
     )
