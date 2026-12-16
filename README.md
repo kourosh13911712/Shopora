@@ -58,7 +58,7 @@ python -m venv .venv
 pip install -r requirements.txt
 
 $env:PYTHONPATH="."
-python src\shopora\main.py```
+python src\shopora\main.py
 
 ```
 
