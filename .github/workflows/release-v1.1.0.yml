@@ -16,13 +16,28 @@ jobs:
       matrix:
         include:
           - os: windows-latest
+            arch: x64
+            python_arch: x64
             artifact_name: Shopora-1.1.0-windows-x64
+            optional: false
+          - os: windows-latest
+            arch: x86
+            python_arch: x86
+            artifact_name: Shopora-1.1.0-windows-x86
+            optional: true
           - os: ubuntu-latest
+            arch: x64
+            python_arch: x64
             artifact_name: Shopora-1.1.0-linux-x64
+            optional: false
           - os: macos-latest
+            arch: arm64
+            python_arch: x64
             artifact_name: Shopora-1.1.0-macos
+            optional: false
 
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.optional }}
 
     steps:
       - name: Checkout repository
@@ -32,6 +47,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          architecture: ${{ matrix.python_arch }}
 
       - name: Install dependencies (Windows)
         if: runner.os == 'Windows'
