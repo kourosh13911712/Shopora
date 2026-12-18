@@ -16,6 +16,7 @@ class LoginResponse(BaseModel):
 
 class ProductCreateRequest(BaseModel):
     sku: str = Field(..., min_length=1)
+    barcode: str | None = None
     name: str = Field(..., min_length=1)
     category: str | None = "عمومی"
     unit: str | None = "عدد"
@@ -28,6 +29,7 @@ class ProductCreateRequest(BaseModel):
 class ProductResponse(BaseModel):
     id: int
     sku: str
+    barcode: str | None = None
     name: str
     category: str
     unit: str

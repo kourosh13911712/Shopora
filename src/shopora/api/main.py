@@ -58,6 +58,7 @@ def list_products(
         ProductResponse(
             id=p.id,
             sku=p.sku,
+            barcode=p.barcode,
             name=p.name,
             category=p.category,
             unit=p.unit,
@@ -82,6 +83,7 @@ def add_product(
             db,
             actor=actor,
             sku=payload.sku,
+            barcode=payload.barcode,
             name=payload.name,
             category=payload.category,
             unit=payload.unit,
@@ -96,6 +98,7 @@ def add_product(
     return ProductResponse(
         id=p.id,
         sku=p.sku,
+        barcode=p.barcode,
         name=p.name,
         category=p.category,
         unit=p.unit,

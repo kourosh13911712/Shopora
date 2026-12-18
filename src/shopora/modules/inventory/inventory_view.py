@@ -79,7 +79,7 @@ class InventoryManagementTab(QWidget):
         search_bar.addWidget(clear_search_btn)
         root.addLayout(search_bar)
 
-        self.products_table = QTableWidget(0, 10)
+        self.products_table = QTableWidget(0, 11)
         self.products_table.setHorizontalHeaderLabels(
             [
                 "شناسه",
@@ -119,6 +119,8 @@ class InventoryManagementTab(QWidget):
 
         self.p_sku = self._style_input(QLineEdit())
         self.p_sku.setPlaceholderText("مثال: PRD-101")
+        self.p_barcode = self._style_input(QLineEdit())
+        self.p_barcode.setPlaceholderText("???? ?? ???? ???? ????? (???????)")
         self.p_name = self._style_input(QLineEdit())
         self.p_name.setPlaceholderText("نام کالا")
         self.p_category = self._style_input(QLineEdit("عمومی"))
@@ -181,6 +183,9 @@ class InventoryManagementTab(QWidget):
         move_btn.setFixedHeight(32)
         move_btn.clicked.connect(self._record_movement)
 
+        self.edit_barcode = self._style_input(QLineEdit())
+        self.edit_barcode.setPlaceholderText("????? ????? ??????????")
+
         self.edit_sale_price = self._style_input(QSpinBox())
         self.edit_sale_price.setRange(0, 2_000_000_000)
         self.edit_sale_price.setSingleStep(1000)
@@ -209,15 +214,18 @@ class InventoryManagementTab(QWidget):
             return
         id_item = self.products_table.item(row, 0)
         sku_item = self.products_table.item(row, 1)
-        name_item = self.products_table.item(row, 2)
-        sale_item = self.products_table.item(row, 6)
-        min_item = self.products_table.item(row, 8)
+        barcode_item = self.products_table.item(row, 2)
+        name_item = self.products_table.item(row, 3)
+        sale_item = self.products_table.item(row, 7)
+        min_item = self.products_table.item(row, 9)
         if not id_item:
             return
         self.selected_product_id = int(id_item.text())
         sku_txt = sku_item.text() if sku_item else ""
         name_txt = name_item.text() if name_item else ""
         self.selected_product_label.setText(f"{name_txt} ({sku_txt})")
+        barcode_txt = barcode_item.text() if barcode_item else ""
+        self.edit_barcode.setText("" if barcode_txt == "?" else barcode_txt)
         try:
             if sale_item:
                 clean_sale = sale_item.text().replace(",", "").strip()
@@ -239,6 +247,7 @@ class InventoryManagementTab(QWidget):
                 db,
                 actor=actor,
                 sku=self.p_sku.text(),
+                barcode=self.p_barcode.text(),
                 name=self.p_name.text(),
                 category=self.p_category.text(),
                 unit=self.p_unit.text(),
@@ -256,6 +265,7 @@ class InventoryManagementTab(QWidget):
 
         QMessageBox.information(self, "ثبت موفق", f"کالای «{prod.name}» ({prod.sku}) ثبت شد.")
         self.p_sku.clear()
+        self.p_barcode.clear()
         self.p_name.clear()
         self.p_cost.setValue(0)
         self.p_sale.setValue(0)
@@ -303,6 +313,7 @@ class InventoryManagementTab(QWidget):
                 actor=actor,
                 product_id=prod.id,
                 name=prod.name,
+                barcode=self.edit_barcode.text(),
                 category=prod.category,
                 unit=prod.unit,
                 cost_price=prod.cost_price,
@@ -343,6 +354,7 @@ class InventoryManagementTab(QWidget):
                     p
                     for p in products
                     if query_text in (p.name or "").lower() or query_text in (p.sku or "").lower()
+                    or query_text in (p.barcode or "").lower()
                 ]
 
             self.products_table.setRowCount(len(products))
@@ -355,6 +367,7 @@ class InventoryManagementTab(QWidget):
                 vals = [
                     str(p.id),
                     p.sku,
+                    p.barcode or "?",
                     p.name,
                     p.category,
                     p.unit,

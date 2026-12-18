@@ -1,6 +1,36 @@
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from src.shopora.db.models import ActivityLog, Product, StockMovement, User
+
+
+def _normalize_barcode(barcode: str | None) -> str | None:
+    if barcode is None:
+        return None
+    cleaned = barcode.strip()
+    return cleaned if cleaned else None
+
+
+def find_product_by_barcode_or_sku(
+    db: Session,
+    code: str,
+    *,
+    only_active: bool = False,
+) -> Product | None:
+    """Find a product by exact barcode match first, then by exact SKU match."""
+    cleaned = (code or "").strip()
+    if not cleaned:
+        return None
+
+    query = db.query(Product)
+    if only_active:
+        query = query.filter(Product.is_active.is_(True))
+
+    product = query.filter(Product.barcode == cleaned).first()
+    if product is not None:
+        return product
+
+    return query.filter(Product.sku == cleaned).first()
 
 
 def create_product(
@@ -8,6 +38,7 @@ def create_product(
     *,
     actor: User,
     sku: str,
+    barcode: str | None = None,
     name: str,
     category: str | None,
     unit: str | None,
@@ -18,6 +49,7 @@ def create_product(
 ) -> Product:
     """Create a new product and record initial stock movement if initial_stock > 0."""
     clean_sku = sku.strip()
+    clean_barcode = _normalize_barcode(barcode)
     clean_name = name.strip()
     if not clean_sku or not clean_name:
         raise ValueError("کد/بارکد کالا و نام کالا الزامی هستند.")
@@ -31,8 +63,18 @@ def create_product(
     if db.query(Product.id).filter(Product.sku == clean_sku).first() is not None:
         raise ValueError(f"کالایی با کد «{clean_sku}» قبلاً ثبت شده است.")
 
+    if clean_barcode is not None:
+        if (
+            db.query(Product.id)
+            .filter(or_(Product.barcode == clean_barcode, Product.sku == clean_barcode))
+            .first()
+            is not None
+        ):
+            raise ValueError(f"بارکد «{clean_barcode}» قبلاً برای کالای دیگری ثبت شده است.")
+
     product = Product(
         sku=clean_sku,
+        barcode=clean_barcode,
         name=clean_name,
         category=category.strip() if category and category.strip() else "عمومی",
         unit=unit.strip() if unit and unit.strip() else "عدد",
@@ -63,7 +105,10 @@ def create_product(
             action="PRODUCT_CREATED",
             entity_type="product",
             entity_id=str(product.id),
-            details=f"Created product '{product.sku}' ({product.name}) with stock={product.stock_qty}.",
+            details=(
+                f"Created product '{product.sku}' (barcode={product.barcode or '—'}, "
+                f"{product.name}) with stock={product.stock_qty}."
+            ),
         )
     )
     db.commit()
@@ -77,6 +122,7 @@ def update_product_info(
     actor: User,
     product_id: int,
     name: str,
+    barcode: str | None = None,
     category: str | None,
     unit: str | None,
     cost_price: float,
@@ -84,7 +130,7 @@ def update_product_info(
     min_stock: int,
     is_active: bool = True,
 ) -> Product:
-    """Update product details, pricing, min stock, and active status."""
+    """Update product details, barcode, pricing, min stock, and active status."""
     product = db.query(Product).filter(Product.id == product_id).first()
     if product is None:
         raise ValueError("کالای مورد نظر یافت نشد.")
@@ -95,7 +141,21 @@ def update_product_info(
     if cost_price < 0 or sale_price < 0 or min_stock < 0:
         raise ValueError("قیمت‌ها و حداقل موجودی نمی‌توانند منفی باشند.")
 
+    clean_barcode = _normalize_barcode(barcode)
+    if clean_barcode is not None:
+        conflict = (
+            db.query(Product.id)
+            .filter(
+                Product.id != product.id,
+                or_(Product.barcode == clean_barcode, Product.sku == clean_barcode),
+            )
+            .first()
+        )
+        if conflict is not None:
+            raise ValueError(f"بارکد «{clean_barcode}» قبلاً برای کالای دیگری ثبت شده است.")
+
     product.name = clean_name
+    product.barcode = clean_barcode
     product.category = category.strip() if category and category.strip() else "عمومی"
     product.unit = unit.strip() if unit and unit.strip() else "عدد"
     product.cost_price = float(cost_price)
@@ -109,7 +169,10 @@ def update_product_info(
             action="PRODUCT_UPDATED",
             entity_type="product",
             entity_id=str(product.id),
-            details=f"Updated product '{product.sku}' (sale={product.sale_price}, min={product.min_stock}).",
+            details=(
+                f"Updated product '{product.sku}' (barcode={product.barcode or '—'}, "
+                f"sale={product.sale_price}, min={product.min_stock})."
+            ),
         )
     )
     db.commit()
